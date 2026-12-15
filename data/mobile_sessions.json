@@ -1,0 +1,71 @@
+[
+  {
+    "sessionId": "PAIR-414FDF",
+    "pairingCode": "518206",
+    "status": "waiting_qr",
+    "createdAt": 1797350577951,
+    "expiresAt": 1797379378006,
+    "failedAttempts": 0,
+    "scansCount": 2,
+    "qrScannedAt": 1797350577990,
+    "pairedAt": 1797350578006,
+    "lastScan": {
+      "id": "mscan-1797350578036-d1c1df",
+      "sku": "OO-EV-100",
+      "barcode": "8901058851014",
+      "itemName": "Extra Virgin Olive Oil",
+      "delta": -3,
+      "previousStock": 88,
+      "newStock": 85,
+      "unit": "bottles (750ml)",
+      "deviceName": "Floor Scanner",
+      "timestamp": 1797350578036
+    }
+  },
+  {
+    "sessionId": "PAIR-6BF662",
+    "pairingCode": "894100",
+    "status": "waiting_qr",
+    "createdAt": 1797351030651,
+    "expiresAt": 1797379830915,
+    "failedAttempts": 0,
+    "scansCount": 2,
+    "qrScannedAt": 1797351030874,
+    "pairedAt": 1797351030915,
+    "lastScan": {
+      "id": "mscan-1797351031136-36d495",
+      "sku": "OO-EV-100",
+      "barcode": "8901058851014",
+      "itemName": "Extra Virgin Olive Oil",
+      "delta": -1,
+      "previousStock": 86,
+      "newStock": 85,
+      "unit": "bottles (750ml)",
+      "deviceName": "Test Phone",
+      "timestamp": 1797351031136
+    }
+  },
+  {
+    "sessionId": "PAIR-E09998",
+    "pairingCode": "237077",
+    "status": "waiting_qr",
+    "createdAt": 1797355418161,
+    "expiresAt": 1797384218168,
+    "failedAttempts": 0,
+    "scansCount": 1,
+    "qrScannedAt": 1797355418166,
+    "pairedAt": 1797355418168,
+    "lastScan": {
+      "id": "mscan-1797355418176-244e9a",
+      "sku": "OO-EV-100",
+      "barcode": "OO-EV-100",
+      "itemName": "Extra Virgin Olive Oil",
+      "delta": 1,
+      "previousStock": 85,
+      "newStock": 86,
+      "unit": "bottles (750ml)",
+      "deviceName": "E2E Pixel",
+      "timestamp": 1797355418176
+    }
+  }
+]

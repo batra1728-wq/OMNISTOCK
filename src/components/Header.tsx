@@ -17,9 +17,8 @@ interface HeaderProps {
   currentLang: LanguageCode;
   onLanguageChange: (lang: LanguageCode) => void;
   onOpenSettings: () => void;
+  onOpenSecuritySettings?: () => void;
   onOpenAlerts: () => void;
-  onOpenScanner: () => void;
-  onOpenMobileScanner?: () => void;
   onOpenAIAssistant: () => void;
   onOpenGuide: () => void;
   onSignOut: () => void;
@@ -28,11 +27,8 @@ interface HeaderProps {
   onOpenDeleteAccount?: () => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  linkedMobileDevice?: {
-    sessionId: string;
-    device: string;
-    connectedAt: number;
-  } | null;
+  onOpenMobilePair?: () => void;
+  pairedMobileDevice?: string | null;
 }
 
 interface NavTab {
@@ -57,9 +53,8 @@ export const Header: React.FC<HeaderProps> = ({
   currentLang,
   onLanguageChange: _onLanguageChange,
   onOpenSettings,
+  onOpenSecuritySettings,
   onOpenAlerts,
-  onOpenScanner,
-  onOpenMobileScanner,
   onOpenAIAssistant,
   onOpenGuide,
   onSignOut,
@@ -68,7 +63,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenDeleteAccount,
   searchQuery,
   onSearchChange,
-  linkedMobileDevice,
+  onOpenMobilePair,
+  pairedMobileDevice,
 }) => {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showSearchInput, setShowSearchInput] = useState(false);
@@ -111,8 +107,24 @@ export const Header: React.FC<HeaderProps> = ({
                     alt={user.name}
                     className="w-10 h-10 rounded-xl object-cover border border-slate-300"
                   />
-                  <div className="overflow-hidden">
-                    <p className="text-sm font-bold text-slate-900 truncate">{user.name}</p>
+                  <div className="overflow-hidden flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="text-sm font-bold text-slate-900 truncate">{user.name}</p>
+                      {user.isAdmin && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-mono font-bold uppercase">
+                          Admin
+                        </span>
+                      )}
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-mono font-bold uppercase">
+                        {user.strictDualFactor
+                          ? 'Dual-Factor'
+                          : user.twoFactorEnabled
+                          ? 'PIN + TOTP'
+                          : user.pinImmutable
+                          ? 'Locked 6-PIN'
+                          : '2SV Active'}
+                      </span>
+                    </div>
                     <p className="text-xs font-mono text-emerald-700 font-medium">{user.staffId}</p>
                     <p className="text-[11px] text-slate-600 truncate">{user.email || user.role}</p>
                   </div>
@@ -128,6 +140,20 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <span className="material-symbols-outlined text-[18px] text-emerald-700">settings</span>
                     <span>Settings (Language &amp; Prefs)</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      if (onOpenSecuritySettings) {
+                        onOpenSecuritySettings();
+                      } else {
+                        onOpenSettings();
+                      }
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-bold text-slate-800 hover:bg-emerald-50 hover:text-emerald-800 flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px] text-emerald-700">shield_lock</span>
+                    <span>Security, Password &amp; 2FA</span>
                   </button>
                   <button
                     onClick={() => {
@@ -148,16 +174,6 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <span className="material-symbols-outlined text-[18px] text-teal-700">smart_toy</span>
                     <span>AI Copilot &amp; Refill</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setShowProfileMenu(false);
-                      onOpenScanner();
-                    }}
-                    className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-medium text-slate-800 hover:bg-slate-50 flex items-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[18px] text-emerald-700">qr_code_scanner</span>
-                    <span>Mobile QR Barcode Scanner</span>
                   </button>
                   <button
                     onClick={() => {
@@ -219,7 +235,7 @@ export const Header: React.FC<HeaderProps> = ({
                           <p className="text-[10px] text-slate-600 font-mono truncate">{acc.role}</p>
                         </div>
                         <span className="text-[10px] font-mono text-emerald-800 font-bold bg-emerald-100 px-1.5 py-0.5 rounded">
-                          Switch
+                          Verify
                         </span>
                       </button>
                     ))}
@@ -246,8 +262,8 @@ export const Header: React.FC<HeaderProps> = ({
                     }}
                     className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-mono text-slate-800 hover:bg-slate-100 flex items-center gap-2 cursor-pointer transition-colors"
                   >
-                    <span className="material-symbols-outlined text-[18px] text-slate-500">logout</span>
-                    <span>Sign Out</span>
+                    <span className="material-symbols-outlined text-[18px] text-slate-500">lock</span>
+                    <span>Lock &amp; Sign Out</span>
                   </button>
 
                   {onOpenDeleteAccount && (
@@ -309,7 +325,7 @@ export const Header: React.FC<HeaderProps> = ({
         })}
       </nav>
 
-      {/* Right: Actions (Settings, Search, Copilot, Scanner, Alerts) */}
+      {/* Right: Actions (Settings, Search, Copilot, Desktop Alerts, System Alerts) */}
       <div className="flex items-center gap-1.5 sm:gap-2">
         {/* 1. SETTINGS BUTTON (Opens 22 Languages + Prefs Modal) */}
         <button
@@ -373,11 +389,36 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </AnimatePresence>
 
-        {/* 3. AI Assistant Quick Launch */}
+        {/* 3. Mobile QR Pairing / Live Scanner */}
+        {onOpenMobilePair && (
+          <button
+            onClick={onOpenMobilePair}
+            aria-label="Pair Mobile Scanner"
+            className={`px-2.5 sm:px-3 py-1.5 rounded-xl font-mono text-xs font-bold transition-all cursor-pointer active:scale-95 shadow-2xs flex items-center gap-1.5 whitespace-nowrap shrink-0 border ${
+              pairedMobileDevice
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                : 'bg-slate-900 border-slate-900 text-white hover:bg-slate-800'
+            }`}
+            title={
+              pairedMobileDevice
+                ? `Linked to ${pairedMobileDevice} — click to inspect QR / live feed`
+                : 'Pair Mobile Phone via QR & 6-Digit Code'
+            }
+          >
+            <span className="material-symbols-outlined text-[17px]">
+              {pairedMobileDevice ? 'barcode_scanner' : 'qr_code_scanner'}
+            </span>
+            <span className="hidden lg:inline">
+              {pairedMobileDevice ? 'Mobile Linked' : 'Pair Mobile'}
+            </span>
+          </button>
+        )}
+
+        {/* 4. AI Assistant Quick Launch */}
         <button
           onClick={() => onOpenAIAssistant()}
           aria-label="AI Inventory Assistant"
-          className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-mono text-xs font-bold transition-all cursor-pointer active:scale-95 shadow-xs flex items-center gap-1.5 group"
+          className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-mono text-xs font-bold transition-all cursor-pointer active:scale-95 shadow-xs flex items-center gap-1.5 group whitespace-nowrap shrink-0"
           title="Open AI Inventory Assistant"
         >
           <span className="material-symbols-outlined text-[18px] group-hover:rotate-12 transition-transform">
@@ -386,39 +427,7 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="hidden sm:inline">AI Copilot</span>
         </button>
 
-        {/* 4. Barcode Scanner Quick Launch */}
-        <button
-          onClick={() => onOpenScanner()}
-          aria-label="Open Mobile QR Scanner"
-          className="p-2 sm:px-3 sm:py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500 transition-all cursor-pointer active:scale-95 shadow-xs flex items-center gap-1.5 font-mono text-xs font-bold"
-          title="Open Mobile QR Scanner to pair phone camera and sync stock live"
-        >
-          {linkedMobileDevice ? (
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-200"></span>
-            </span>
-          ) : (
-            <span className="material-symbols-outlined text-[18px]">qr_code_scanner</span>
-          )}
-          <span className="hidden sm:inline">
-            {linkedMobileDevice ? `${linkedMobileDevice.device || 'Phone'} Linked` : 'Phone QR Scanner'}
-          </span>
-        </button>
-
-        {onOpenMobileScanner && (
-          <button
-            onClick={() => onOpenMobileScanner()}
-            aria-label="Launch Fullscreen Mobile Scanner"
-            className="p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition-colors cursor-pointer active:scale-95 shadow-2xs flex items-center gap-1 font-mono text-xs font-bold"
-            title="Launch Fullscreen Mobile Scanner View"
-          >
-            <span className="material-symbols-outlined text-[18px] text-emerald-700">smartphone</span>
-            <span className="hidden xl:inline">Mobile View</span>
-          </button>
-        )}
-
-        {/* 5. Notifications / Alerts Button */}
+        {/* 4. Notifications / Alerts Button */}
         <button
           onClick={() => onOpenAlerts()}
           aria-label="System Alerts"

@@ -33,6 +33,7 @@ export const EditStockModal: React.FC<EditStockModalProps> = ({
   const [price, setPrice] = useState<number>(item.price);
   const [location, setLocation] = useState<string>(item.location || 'Zone A-01');
   const [expiry, setExpiry] = useState<string>(item.expiryDate);
+  const [barcode, setBarcode] = useState<string>(item.barcode || '');
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,6 +53,7 @@ export const EditStockModal: React.FC<EditStockModalProps> = ({
       price: Number(price),
       location,
       expiryDate: expiry,
+      barcode: barcode.trim() || undefined,
       status: calculatedStatus,
     });
 
@@ -294,16 +296,31 @@ export const EditStockModal: React.FC<EditStockModalProps> = ({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-mono font-medium text-slate-600 mb-1">
-                Expiry Date
-              </label>
-              <input
-                type="text"
-                value={expiry}
-                onChange={(e) => setExpiry(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-600 outline-none shadow-2xs"
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-mono font-medium text-slate-600 mb-1">
+                  Expiry Date
+                </label>
+                <input
+                  type="text"
+                  value={expiry}
+                  onChange={(e) => setExpiry(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-600 outline-none shadow-2xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-mono font-medium text-slate-600 mb-1">
+                  Barcode (EAN / UPC)
+                </label>
+                <input
+                  type="text"
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                  placeholder="e.g. 8901058851014"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-600 outline-none shadow-2xs"
+                />
+              </div>
             </div>
 
             {/* Quick Increment Buttons */}

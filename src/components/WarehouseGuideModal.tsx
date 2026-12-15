@@ -8,18 +8,16 @@ interface WarehouseGuideModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenAddStock?: () => void;
-  onOpenScanner?: () => void;
   onOpenAIAssistant?: () => void;
   currentLang?: LanguageCode;
 }
 
-type GuideTab = 'getting_started' | 'stock_management' | 'scanning' | 'ai_copilot' | 'zones_storage' | 'reordering' | 'shortcuts';
+type GuideTab = 'getting_started' | 'stock_management' | 'ai_copilot' | 'zones_storage' | 'reordering' | 'shortcuts';
 
 export const WarehouseGuideModal: React.FC<WarehouseGuideModalProps> = ({
   isOpen,
   onClose,
   onOpenAddStock,
-  onOpenScanner,
   onOpenAIAssistant,
   currentLang = 'en',
 }) => {
@@ -31,7 +29,6 @@ export const WarehouseGuideModal: React.FC<WarehouseGuideModalProps> = ({
   const tabs: { id: GuideTab; label: string; icon: string }[] = [
     { id: 'getting_started', label: 'Quick Start', icon: 'rocket_launch' },
     { id: 'stock_management', label: 'Stock & Par Levels', icon: 'inventory_2' },
-    { id: 'scanning', label: 'Barcode Scanner', icon: 'qr_code_scanner' },
     { id: 'ai_copilot', label: 'AI Voice Refill', icon: 'smart_toy' },
     { id: 'zones_storage', label: 'Warehouse Zones', icon: 'warehouse' },
     { id: 'reordering', label: 'Purchase Orders', icon: 'shopping_cart' },
@@ -144,13 +141,13 @@ export const WarehouseGuideModal: React.FC<WarehouseGuideModalProps> = ({
                       <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-800 font-mono font-bold flex items-center justify-center text-sm mb-3">
                         01
                       </div>
-                      <h4 className="text-sm font-bold text-slate-900 mb-1">Add or Scan SKUs</h4>
+                      <h4 className="text-sm font-bold text-slate-900 mb-1">Register Custom SKUs</h4>
                       <p className="text-xs text-slate-500 leading-relaxed">
-                        Register your commercial items with unique SKU tags, max storage thresholds, shelf-life expiry dates, and unit prices in INR (₹).
+                        Register your commercial items with unique SKU tags, reorder points, max storage thresholds, shelf-life expiry dates, and unit prices in INR (₹).
                       </p>
                     </div>
                     <div className="mt-4 pt-3 border-t border-slate-100">
-                      <span className="text-[11px] font-mono text-emerald-700 font-semibold">Tip: Auto SKU Barcode Generation included</span>
+                      <span className="text-[11px] font-mono text-emerald-700 font-semibold">Tip: Automated Desktop Threshold Alerts included</span>
                     </div>
                   </div>
 
@@ -266,64 +263,6 @@ export const WarehouseGuideModal: React.FC<WarehouseGuideModalProps> = ({
                     <li>Click the <strong>Edit Stock</strong> icon to adjust par thresholds, unit costs (₹), or shelf-life expiry dates.</li>
                     <li>Use the <strong>Quick +1 / +5 / +10 / +50</strong> buttons to register floor restocks in under a second.</li>
                   </ul>
-                </div>
-              </div>
-            )}
-
-            {/* TAB: Barcode Scanner */}
-            {activeTab === 'scanning' && (
-              <div className="space-y-5 animate-in fade-in duration-200">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900">High-Precision Barcode & QR Scanner</h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Supports mobile device cameras, built-in webcams, and USB/Bluetooth hardware barcode laser guns.
-                    </p>
-                  </div>
-                  {onOpenScanner && (
-                    <button
-                      onClick={() => {
-                        onClose();
-                        onOpenScanner();
-                      }}
-                      className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-mono font-semibold rounded-xl transition-all shadow-xs cursor-pointer flex items-center gap-1.5"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">qr_code_scanner</span>
-                      <span>Launch Scanner</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-                    <div className="flex items-center gap-2 text-slate-900 font-bold text-sm mb-2">
-                      <span className="material-symbols-outlined text-emerald-700">photo_camera</span>
-                      <span>Camera Mode</span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed mb-3">
-                      Align the red viewfinder guide with any product barcode (EAN-13, Code 128, QR Code). OmniStock will emit an audio confirmation beep and pull up the item details immediately.
-                    </p>
-                    <div className="text-[11px] font-mono text-slate-500 bg-white p-2 rounded-lg border border-slate-200">
-                      Camera Permission: Handled automatically with camera flash toggle.
-                    </div>
-                  </div>
-
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-                    <div className="flex items-center gap-2 text-slate-900 font-bold text-sm mb-2">
-                      <span className="material-symbols-outlined text-emerald-700">barcode_reader</span>
-                      <span>Hardware Scanner Gun Mode</span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed mb-3">
-                      Industrial barcode laser guns that send keystrokes are automatically recognized. Simply point and shoot at physical warehouse labels without needing to click any text box.
-                    </p>
-                    <div className="text-[11px] font-mono text-slate-500 bg-white p-2 rounded-lg border border-slate-200">
-                      Shortcut: Press <kbd className="bg-slate-100 px-1 py-0.5 rounded border border-slate-300">S</kbd> anywhere to open scanner.
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl text-xs text-emerald-900 space-y-1">
-                  <span className="font-bold">Automated SKU Matching:</span> If a scanned barcode matches an existing catalog item, you can tap <strong>+1 Restock</strong> or <strong>-1 Pick</strong> with a single tap. If it's a new SKU, you will be prompted to register it immediately.
                 </div>
               </div>
             )}
@@ -520,13 +459,6 @@ export const WarehouseGuideModal: React.FC<WarehouseGuideModalProps> = ({
                     <span className="text-slate-700 font-sans">Open Quick Search</span>
                     <kbd className="px-2 py-1 bg-white rounded border border-slate-300 text-slate-800 text-[11px] shadow-2xs">
                       /
-                    </kbd>
-                  </div>
-
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between font-mono">
-                    <span className="text-slate-700 font-sans">Launch Barcode Scanner</span>
-                    <kbd className="px-2 py-1 bg-white rounded border border-slate-300 text-slate-800 text-[11px] shadow-2xs">
-                      S
                     </kbd>
                   </div>
 

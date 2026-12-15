@@ -11,6 +11,8 @@ interface AIAssistantModalProps {
   onRefillQuantity: (sku: string, addedQty: number) => void;
   onBatchRefill?: (items: Array<{ sku: string; quantity: number }>) => void;
   onNavigateToItem?: (sku: string) => void;
+  authToken?: string | null;
+  onUnauthorized?: () => void;
   currentLang?: LanguageCode;
 }
 
@@ -147,6 +149,8 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
   onRefillQuantity,
   onBatchRefill,
   onNavigateToItem,
+  authToken,
+  onUnauthorized,
   currentLang = 'en',
 }) => {
   const [messages, setMessages] = useState<AIChatMessage[]>(INITIAL_MESSAGES);
@@ -369,9 +373,13 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
 
     try {
       // Call server-side AI endpoint powered by Gemini 3.8 Flash
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (authToken) {
+        headers['Authorization'] = `Bearer ${authToken}`;
+      }
       const response = await fetch('/api/ai/assistant', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           message: query,
           inventory,
@@ -382,6 +390,12 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
           })),
         }),
       });
+
+      if (response.status === 401) {
+        onUnauthorized?.();
+        onClose();
+        return;
+      }
 
       if (!response.ok) {
         throw new Error('Failed to reach AI service');

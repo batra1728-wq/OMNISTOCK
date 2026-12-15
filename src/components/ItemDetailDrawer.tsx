@@ -14,7 +14,6 @@ interface ItemDetailDrawerProps {
   currentLang?: LanguageCode;
   onClose: () => void;
   onEditItem: (item: InventoryItem) => void;
-  onOpenScanner: (item: InventoryItem) => void;
   onAddToDraft: (item: InventoryItem) => void;
   onRefillQuantity?: (sku: string, addedQty: number) => void;
   onDeleteItem?: (item: InventoryItem) => void;
@@ -26,7 +25,6 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   currentLang = 'en',
   onClose,
   onEditItem,
-  onOpenScanner,
   onAddToDraft,
   onRefillQuantity,
   onDeleteItem,
@@ -210,6 +208,11 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                     <h2 className="text-xl font-bold text-slate-900 leading-tight">
                       {translateRecordedItem(item.name, currentLang)}
                     </h2>
+                    {item.barcode && (
+                      <p className="text-xs font-mono text-slate-500">
+                        Barcode: <span className="font-semibold text-slate-700">{item.barcode}</span>
+                      </p>
+                    )}
 
                     <div className="flex items-center gap-2">
                       <span
@@ -451,17 +454,6 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                     <span>Delete Item</span>
                   </button>
                 )}
-
-                <button
-                  onClick={() => {
-                    onClose();
-                    onOpenScanner(item);
-                  }}
-                  className="flex-1 py-3 px-3 bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-200 rounded-2xl text-xs font-mono font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
-                >
-                  <span className="material-symbols-outlined text-lg">barcode_scanner</span>
-                  <span>Scan</span>
-                </button>
 
                 <button
                   onClick={() => {

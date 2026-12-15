@@ -50,19 +50,6 @@
   100% { background-position: -200% 0; }
 }
 
-.scanner-laser {
-  height: 3px;
-  background: linear-gradient(to right, transparent, #059669, #34d399, #059669, transparent);
-  box-shadow: 0 0 16px 3px rgba(52, 211, 153, 0.9);
-  animation: scan 2.2s ease-in-out infinite;
-}
-
-@keyframes scan {
-  0% { top: 0%; }
-  50% { top: 100%; }
-  100% { top: 0%; }
-}
-
 /* Custom Bento Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

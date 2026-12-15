@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ScreenId,
@@ -9,10 +9,10 @@ import {
   PurchaseOrder,
   BatchRecommendation,
   LanguageCode,
+  BootstrapStatus,
 } from './types';
 import {
   INITIAL_USER,
-  INITIAL_ACCOUNTS,
   INITIAL_INVENTORY,
   INITIAL_ACTIVITIES,
   INITIAL_ALERTS,
@@ -26,7 +26,6 @@ import { DashboardScreen } from './components/DashboardScreen';
 import { InventoryScreen } from './components/InventoryScreen';
 import { ReorderingScreen } from './components/ReorderingScreen';
 import { AnalyticsScreen } from './components/AnalyticsScreen';
-import { ScannerModal } from './components/ScannerModal';
 import { AlertsModal } from './components/AlertsModal';
 import { AddStockModal } from './components/AddStockModal';
 import { EditStockModal } from './components/EditStockModal';
@@ -35,16 +34,11 @@ import { AIAssistantModal } from './components/AIAssistantModal';
 import { WarehouseGuideModal } from './components/WarehouseGuideModal';
 import { AccountSwitcherModal } from './components/AccountSwitcherModal';
 import { DeleteAccountModal } from './components/DeleteAccountModal';
-import { SettingsModal } from './components/SettingsModal';
-import { MobileScannerView } from './components/MobileScannerView';
+import { SettingsModal, SettingsTabId } from './components/SettingsModal';
 import { DesktopAlertBanner } from './components/DesktopAlertBanner';
+import { MobilePairModal, PairedDeviceSessionInfo } from './components/MobilePairModal';
+import { MobileOperatorView } from './components/MobileOperatorView';
 import { useLanguageAutoTranslate } from './utils/i18n';
-import { parseScannerUrlParams, ParsedScannerParams } from './utils/qrUtils';
-import {
-  HardwareScannerEngine,
-  normalizeBarcode,
-  isValidBarcode,
-} from './utils/hardwareScanner';
 import {
   dispatchStockThresholdAlert,
   getReorderPoint,
@@ -59,8 +53,55 @@ export const generateActivityId = (prefix = 'act') => {
 };
 
 export default function App() {
-  // Navigation & User State (Initial Screen is 'dashboard' so the app is instantly functional)
-  const [currentScreen, setCurrentScreen] = useState<ScreenId>('dashboard');
+  // Always open on the verified Sign-In & OTP gate on every fresh load/refresh
+  const [currentScreen, setCurrentScreen] = useState<ScreenId>('signin');
+
+  // Strict in-memory authentication state (token is NEVER written to localStorage/sessionStorage)
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const authTokenRef = useRef<string | null>(null);
+  const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus>({
+    needsAdminSetup: false,
+    hasEnvAdminPasscode: false,
+  });
+  const [preselectedIdentifier, setPreselectedIdentifier] = useState<string | null>(null);
+  const [lockMessage, setLockMessage] = useState<string | null>(null);
+  const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('omnistock_idle_lock_minutes');
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (!isNaN(parsed) && parsed >= 0) return parsed;
+      }
+    } catch {}
+    return 15;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('omnistock_idle_lock_minutes', String(idleTimeoutMinutes));
+    } catch {}
+  }, [idleTimeoutMinutes]);
+
+  const refreshBootstrapStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/bootstrap-status');
+      const data = await res.json();
+      if (res.ok && data) {
+        setBootstrapStatus({
+          needsAdminSetup: Boolean(data.needsAdminSetup),
+          hasEnvAdminPasscode: Boolean(data.hasEnvAdminPasscode),
+          panicLockdown: Boolean(data.panicLockdown),
+          lockdownReason: data.lockdownReason,
+        });
+      }
+    } catch {
+      // Keep default state if server temporarily unreachable
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshBootstrapStatus();
+  }, [refreshBootstrapStatus]);
 
   // Language State (22 Indian Languages + English)
   const [language, setLanguage] = useState<LanguageCode>(() => {
@@ -80,32 +121,42 @@ export default function App() {
       localStorage.setItem('omnistock_lang', language);
     } catch {}
   }, [language]);
-  
-  // Multi-Account State with LocalStorage Persistence
+
+  // Non-sensitive remembered operator hints (never bypasses password + OTP verification)
   const [accounts, setAccounts] = useState<UserProfile[]>(() => {
     try {
       const saved = localStorage.getItem('omnistock_saved_accounts');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           return parsed;
         }
       }
-    } catch {
-      // Fallback
-    }
-    return INITIAL_ACCOUNTS;
+    } catch {}
+    return [];
   });
 
-  const [user, setUser] = useState<UserProfile>(() => accounts[0] || INITIAL_USER);
+  const [user, setUser] = useState<UserProfile>(INITIAL_USER);
 
-  // Sync accounts to localStorage
+  // Sync non-sensitive operator display hints to localStorage
   useEffect(() => {
     try {
-      localStorage.setItem('omnistock_saved_accounts', JSON.stringify(accounts));
-    } catch {
-      // Ignore storage errors in sandbox
-    }
+      const sanitizedHints = accounts.map((a) => ({
+        id: a.id,
+        name: a.name,
+        email: a.email,
+        staffId: a.staffId,
+        role: a.role,
+        roleKey: a.roleKey,
+        isAdmin: a.isAdmin,
+        hasSecurityPin: a.hasSecurityPin,
+        pinImmutable: a.pinImmutable,
+        twoFactorEnabled: a.twoFactorEnabled,
+        strictDualFactor: a.strictDualFactor,
+        avatar: a.avatar,
+      }));
+      localStorage.setItem('omnistock_saved_accounts', JSON.stringify(sanitizedHints));
+    } catch {}
   }, [accounts]);
 
   // Application Data States with LocalStorage Persistence
@@ -160,18 +211,116 @@ export default function App() {
     });
   };
 
-  // Persistent storage sync for inventory
+  const hasHydratedServerRef = useRef<boolean>(false);
+  const skipNextServerSyncRef = useRef<boolean>(false);
+
+  // Modal & Search States (Declared early so lock/auth callbacks can close modals cleanly)
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [isAIAssistantOpen, setIsAIAssistantOpen] = useState<boolean>(false);
+  const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('language');
+  const [isAlertsOpen, setIsAlertsOpen] = useState<boolean>(false);
+  const [isAddStockOpen, setIsAddStockOpen] = useState<boolean>(false);
+  const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
+  const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isAccountSwitcherOpen, setIsAccountSwitcherOpen] = useState<boolean>(false);
+  const [accountToDelete, setAccountToDelete] = useState<UserProfile | null>(null);
+  const [isMobilePairOpen, setIsMobilePairOpen] = useState<boolean>(false);
+
+  const lockAndReturnToSignIn = useCallback((reason?: string, preselectId?: string | null) => {
+    const tokenToRevoke = authTokenRef.current;
+    authTokenRef.current = null;
+    setAuthToken(null);
+    hasHydratedServerRef.current = false;
+
+    if (tokenToRevoke) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenToRevoke}` },
+      }).catch(() => {});
+    }
+
+    setIsSettingsOpen(false);
+    setIsAIAssistantOpen(false);
+    setIsAccountSwitcherOpen(false);
+    setAccountToDelete(null);
+    setIsMobilePairOpen(false);
+    setIsAlertsOpen(false);
+    setIsAddStockOpen(false);
+    setEditingItem(null);
+    setIsExportOpen(false);
+    setIsGuideOpen(false);
+
+    if (preselectId !== undefined) {
+      setPreselectedIdentifier(preselectId);
+    }
+    setLockMessage(reason || null);
+    setCurrentScreen('signin');
+  }, []);
+
+  const authFetch = useCallback(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const token = authTokenRef.current;
+      const headers = new Headers(init?.headers || {});
+      if (token && !headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      const res = await fetch(input, { ...init, headers });
+      if (res.status === 401 && authTokenRef.current) {
+        lockAndReturnToSignIn('Session expired or locked. Please verify your 2-Step Security Code again.');
+      }
+      if (res.status === 423 && authTokenRef.current) {
+        refreshBootstrapStatus();
+        lockAndReturnToSignIn('Emergency Administrator Lockdown is active. Only an Administrator can unlock the workspace.');
+      }
+      return res;
+    },
+    [lockAndReturnToSignIn]
+  );
+
+  // Idle Auto-Lock Timer when authenticated
+  useEffect(() => {
+    if (!authToken || currentScreen === 'signin' || idleTimeoutMinutes <= 0) return;
+    let timerId: number | null = null;
+    const timeoutMs = idleTimeoutMinutes * 60 * 1000;
+
+    const resetTimer = () => {
+      if (timerId) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        lockAndReturnToSignIn(
+          `Workspace auto-locked after ${idleTimeoutMinutes} minute(s) of inactivity.`
+        );
+      }, timeoutMs);
+    };
+
+    const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      if (timerId) window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [authToken, currentScreen, idleTimeoutMinutes, lockAndReturnToSignIn]);
+
+  // Persistent storage sync for inventory (requires verified auth session)
   useEffect(() => {
     try {
       localStorage.setItem('omnistock_saved_inventory', JSON.stringify(inventory));
     } catch {}
-    // Background sync to server
-    fetch('/api/inventory/sync', {
+    if (!authTokenRef.current || !hasHydratedServerRef.current) return;
+    if (skipNextServerSyncRef.current) {
+      skipNextServerSyncRef.current = false;
+      return;
+    }
+    authFetch('/api/inventory/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ inventory }),
     }).catch(() => {});
-  }, [inventory]);
+  }, [inventory, authFetch]);
 
   // Persistent storage sync for activities
   useEffect(() => {
@@ -180,12 +329,20 @@ export default function App() {
     } catch {}
   }, [activities]);
 
-  // Initial load: fetch latest items from backend server and merge
+  // Fetch authoritative server inventory & staff accounts once signed in
   useEffect(() => {
-    fetch('/api/inventory')
-      .then((res) => res.json())
+    if (!authToken) {
+      hasHydratedServerRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    authFetch('/api/inventory')
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
+        if (cancelled) return;
         if (data && Array.isArray(data.inventory) && data.inventory.length > 0) {
+          skipNextServerSyncRef.current = true;
           setInventory((prev) => {
             const map = new Map<string, InventoryItem>();
             for (const it of prev) {
@@ -196,9 +353,11 @@ export default function App() {
               if (!existing) {
                 map.set(sItem.sku.toUpperCase(), sItem);
               } else {
-                if (sItem.isScanned || sItem.scannedAt || sItem.currentStock !== existing.currentStock) {
-                  map.set(sItem.sku.toUpperCase(), { ...existing, ...sItem });
-                }
+                map.set(sItem.sku.toUpperCase(), {
+                  ...existing,
+                  ...sItem,
+                  barcode: existing.barcode || sItem.barcode,
+                });
               }
             }
             const merged = Array.from(map.values());
@@ -209,68 +368,19 @@ export default function App() {
           });
         }
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) hasHydratedServerRef.current = true;
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, authFetch]);
+
   const [alerts, setAlerts] = useState<SystemAlert[]>(INITIAL_ALERTS);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(INITIAL_PURCHASE_ORDERS);
   const [batchRecs, setBatchRecs] = useState<BatchRecommendation[]>(INITIAL_BATCH_RECOMMENDATIONS);
-
-  // Modal & Search States
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [isScannerOpen, setIsScannerOpen] = useState<boolean>(false);
-  const [isAIAssistantOpen, setIsAIAssistantOpen] = useState<boolean>(false);
-  const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [scannerTargetItem, setScannerTargetItem] = useState<InventoryItem | null>(null);
-  const [isAlertsOpen, setIsAlertsOpen] = useState<boolean>(false);
-  const [isAddStockOpen, setIsAddStockOpen] = useState<boolean>(false);
-  const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
-  const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  // Mobile Scanner Mode & URL Parameter Detection (e.g., ?sku=XYZ&action=scan)
-  const [initialScannerParams] = useState<ParsedScannerParams>(() => parseScannerUrlParams());
-  const [isMobileScannerMode, setIsMobileScannerMode] = useState<boolean>(
-    () => initialScannerParams.isScannerTriggered
-  );
-  const [activeScannerSku, setActiveScannerSku] = useState<string | null>(() => initialScannerParams.sku);
-  const [activeScannerAction, setActiveScannerAction] = useState<string | null>(() => initialScannerParams.action);
-  const [activeScannerSession, setActiveScannerSession] = useState<string | null>(
-    () => initialScannerParams.session
-  );
-  const [activeScannerQty, setActiveScannerQty] = useState<number | null>(() => initialScannerParams.qty);
-  const [activeScannerMode, setActiveScannerMode] = useState<'add' | 'deduct' | null>(
-    () => initialScannerParams.mode
-  );
-
-  // Dynamic listener for popstate and hashchange to catch URL query changes without full reload
-  useEffect(() => {
-    const handleUrlChange = () => {
-      const parsed = parseScannerUrlParams();
-      if (parsed.isScannerTriggered) {
-        setIsMobileScannerMode(true);
-        if (parsed.sku) setActiveScannerSku(parsed.sku);
-        if (parsed.action) setActiveScannerAction(parsed.action);
-        if (parsed.session) setActiveScannerSession(parsed.session);
-        if (parsed.qty !== null) setActiveScannerQty(parsed.qty);
-        if (parsed.mode) setActiveScannerMode(parsed.mode);
-      }
-    };
-
-    window.addEventListener('popstate', handleUrlChange);
-    window.addEventListener('hashchange', handleUrlChange);
-    return () => {
-      window.removeEventListener('popstate', handleUrlChange);
-      window.removeEventListener('hashchange', handleUrlChange);
-    };
-  }, []);
-
-  // Real-time Linked Mobile Device State (tracks live camera phone paired to this session)
-  const [linkedMobileDevice, setLinkedMobileDevice] = useState<{
-    sessionId: string;
-    device: string;
-    connectedAt: number;
-  } | null>(null);
 
   // Recently updated SKU for spotlighting & live highlight animation
   const [recentlyUpdatedSku, setRecentlyUpdatedSku] = useState<string | null>(null);
@@ -287,9 +397,50 @@ export default function App() {
     }, 6000);
   };
 
-  // Account Management Modals
-  const [isAccountSwitcherOpen, setIsAccountSwitcherOpen] = useState<boolean>(false);
-  const [accountToDelete, setAccountToDelete] = useState<UserProfile | null>(null);
+  // Mobile Pairing & Live Barcode Scanner States
+  const [initialMobileSid] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const sid = params.get('sid') || params.get('session');
+      if (sid) return sid.trim().toUpperCase();
+      const pathMatch = window.location.pathname.match(/\/(?:scan|mobile)\/([A-Za-z0-9_-]+)/i);
+      return pathMatch && pathMatch[1] ? pathMatch[1].trim().toUpperCase() : null;
+    } catch {
+      return null;
+    }
+  });
+  const [isMobileOperatorMode, setIsMobileOperatorMode] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const pathLower = window.location.pathname.toLowerCase();
+      return (
+        params.get('mobile_pair') === '1' ||
+        Boolean(params.get('sid')) ||
+        pathLower === '/scan' ||
+        pathLower.startsWith('/scan/') ||
+        pathLower === '/mobile' ||
+        pathLower.startsWith('/mobile/')
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [mobileOperatorSessionId, setMobileOperatorSessionId] = useState<string | null>(initialMobileSid);
+  const [isPairMonitorDocked, setIsPairMonitorDocked] = useState<boolean>(false);
+  const [pairSession, setPairSession] = useState<PairedDeviceSessionInfo | null>(null);
+  const [recentMobileScans, setRecentMobileScans] = useState<
+    Array<{
+      id: string;
+      sku: string;
+      barcode: string;
+      itemName: string;
+      delta: number;
+      newStock: number;
+      unit: string;
+      deviceName: string;
+      timestamp: number;
+    }>
+  >([]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -298,25 +449,143 @@ export default function App() {
     }, 3500);
   };
 
-  // Auth & Account Switching Handlers
-  const handleSignIn = (signedInUser: UserProfile, isNewUser?: boolean) => {
-    setUser(signedInUser);
-
-    // If new user or not in accounts list, add it
-    setAccounts((prev) => {
-      if (!prev.some((a) => a.id === signedInUser.id || a.email.toLowerCase() === signedInUser.email.toLowerCase())) {
-        return [...prev, signedInUser];
+  const createOrRefreshPairSession = useCallback(async () => {
+    try {
+      const res = await authFetch('/api/mobile/session/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ origin: window.location.origin }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setPairSession({
+          sessionId: data.sessionId,
+          pairingCode: data.pairingCode,
+          status: data.status,
+          qrUrl: data.qrUrl,
+          sharedUrl: data.sharedUrl,
+          activeBaseUrl: data.activeBaseUrl,
+          sharedBaseUrl: data.sharedBaseUrl,
+          isDevPreview: Boolean(data.isDevPreview),
+          sharedReachable: Boolean(data.sharedReachable),
+          expiresAt: data.expiresAt,
+          scansCount: 0,
+        });
       }
-      return prev;
+    } catch {
+      showToast('Unable to reach server to create pairing QR.');
+    }
+  }, [authFetch]);
+
+  const refreshPairReachability = useCallback(async () => {
+    try {
+      const res = await authFetch(
+        `/api/mobile/reachability?origin=${encodeURIComponent(window.location.origin)}`
+      );
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setPairSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                isDevPreview: Boolean(data.isDevPreview),
+                sharedBaseUrl: data.sharedBaseUrl || prev.sharedBaseUrl,
+                activeBaseUrl: data.activeBaseUrl || prev.activeBaseUrl,
+                sharedReachable: Boolean(data.sharedReachable),
+              }
+            : prev
+        );
+      }
+    } catch {
+      // Ignore transient probe errors
+    }
+  }, [authFetch]);
+
+  const regeneratePairCode = useCallback(async () => {
+    if (!pairSession?.sessionId) {
+      await createOrRefreshPairSession();
+      return;
+    }
+    try {
+      const res = await authFetch(`/api/mobile/session/${encodeURIComponent(pairSession.sessionId)}/regenerate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setPairSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                pairingCode: data.pairingCode,
+                status: data.status,
+                expiresAt: data.expiresAt,
+                deviceName: undefined,
+              }
+            : null
+        );
+        showToast(`Generated new 6-digit pairing code: ${data.pairingCode}`);
+      } else {
+        await createOrRefreshPairSession();
+      }
+    } catch {
+      showToast('Failed to regenerate 6-digit pairing code.');
+    }
+  }, [pairSession?.sessionId, createOrRefreshPairSession, authFetch]);
+
+  const disconnectPairedMobile = useCallback(async () => {
+    if (!pairSession?.sessionId) return;
+    try {
+      await authFetch('/api/mobile/session/unpair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: pairSession.sessionId }),
+      });
+    } catch {}
+    await createOrRefreshPairSession();
+    showToast('Mobile barcode scanner disconnected');
+  }, [pairSession?.sessionId, createOrRefreshPairSession, authFetch]);
+
+  // Verified Authentication & Account Handlers
+  const handleAuthSuccess = async (signedInUser: UserProfile, token: string, isNewUser?: boolean) => {
+    authTokenRef.current = token;
+    setAuthToken(token);
+    setUser(signedInUser);
+    setLockMessage(null);
+    setPreselectedIdentifier(null);
+
+    setAccounts((prev) => {
+      const idx = prev.findIndex(
+        (a) => a.id === signedInUser.id || a.email.toLowerCase() === signedInUser.email.toLowerCase()
+      );
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = signedInUser;
+        return copy;
+      }
+      return [...prev, signedInUser];
     });
 
+    if (signedInUser.isAdmin) {
+      try {
+        const accRes = await fetch('/api/auth/accounts', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (accRes.ok) {
+          const accData = await accRes.json();
+          if (Array.isArray(accData.accounts) && accData.accounts.length > 0) {
+            setAccounts(accData.accounts);
+          }
+        }
+      } catch {}
+    }
+
     if (isNewUser) {
-      // For freshly registered commercial users, display a completely fresh workspace!
       setInventory([]);
       setActivities([
         {
           id: generateActivityId('act-acc'),
-          activity: `Account Created (${signedInUser.name})`,
+          activity: `Verified Account Registered (${signedInUser.name})`,
           reference: `#ACC-${Math.floor(1000 + Math.random() * 9000)}`,
           user: signedInUser.name,
           time: 'Just now',
@@ -327,59 +596,61 @@ export default function App() {
       setPurchaseOrders([]);
       setCurrentScreen('inventory');
       setIsGuideOpen(true);
-      showToast(`Welcome to OmniStock, ${signedInUser.name}! Fresh warehouse initialized.`);
+      showToast(`Welcome to OmniStock, ${signedInUser.name}! Verified workspace ready.`);
     } else {
       setCurrentScreen('dashboard');
-      showToast(`Welcome back, ${signedInUser.name}`);
+      showToast(`Signed in securely as ${signedInUser.name}`);
     }
   };
 
   const handleSwitchAccount = (targetUser: UserProfile) => {
-    setUser(targetUser);
-    showToast(`Switched active operator to ${targetUser.name} (${targetUser.staffId})`);
+    // Switching accounts always requires fresh password + 2-Step Security Code verification
+    lockAndReturnToSignIn(
+      `Enter password and 6-digit Security Code to switch operator to ${targetUser.name}.`,
+      targetUser.email || targetUser.staffId
+    );
   };
 
   const handleAddAccount = (newUser: UserProfile) => {
-    setAccounts((prev) => [...prev, newUser]);
-    setUser(newUser);
-    showToast(`Registered and switched to ${newUser.name} (${newUser.staffId})`);
+    setAccounts((prev) => {
+      if (prev.some((a) => a.id === newUser.id)) return prev;
+      return [...prev, newUser];
+    });
+    showToast(`Staff account provisioned for ${newUser.name} (${newUser.staffId})`);
   };
 
   const handleRequestDeleteAccount = (targetUser: UserProfile) => {
     setAccountToDelete(targetUser);
   };
 
-  const handleConfirmDeleteAccount = (reason?: string) => {
+  const handleConfirmDeleteAccount = async () => {
     if (!accountToDelete) return;
 
     const deletingTarget = accountToDelete;
     const isCurrentActive = deletingTarget.id === user.id;
 
-    // Filter out deleted account
-    const remainingAccounts = accounts.filter((a) => a.id !== deletingTarget.id);
-    setAccounts(remainingAccounts.length > 0 ? remainingAccounts : [INITIAL_USER]);
+    const res = await authFetch(`/api/auth/accounts/${encodeURIComponent(deletingTarget.id)}`, {
+      method: 'DELETE',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to delete account.');
+    }
 
+    setAccounts((prev) => prev.filter((a) => a.id !== deletingTarget.id));
     setAccountToDelete(null);
     setIsAccountSwitcherOpen(false);
 
     if (isCurrentActive) {
-      if (remainingAccounts.length > 0) {
-        const nextUser = remainingAccounts[0];
-        setUser(nextUser);
-        showToast(`Account for ${deletingTarget.name} deleted. Switched to ${nextUser.name}.`);
-      } else {
-        setUser(INITIAL_USER);
-        setCurrentScreen('signin');
-        showToast(`Account for ${deletingTarget.name} deleted. Redirected to Sign In.`);
-      }
+      lockAndReturnToSignIn(`Account for ${deletingTarget.name} was deleted.`);
     } else {
       showToast(`Account for ${deletingTarget.name} has been removed.`);
     }
   };
 
   const handleSignOut = () => {
-    setCurrentScreen('signin');
-    showToast('Signed out of OmniStock successfully');
+    lockAndReturnToSignIn('You signed out and locked your workstation.');
+    showToast('Signed out securely');
   };
 
   const handleLoadSampleCatalog = () => {
@@ -525,12 +796,12 @@ export default function App() {
     });
     showToast(`${addedQty >= 0 ? 'Restocked' : 'Adjusted'} ${Math.abs(addedQty)} units of ${target?.name || sku}`);
 
-    // Instant Real-Time Propagation across all screens, tabs, and mobile scanners
+    // Cross-tab BroadcastChannel propagation
     const eventId = `desk-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     processedEventIdsRef.current.add(eventId);
 
     const syncPayload = {
-      type: 'scan_event',
+      type: 'stock_updated',
       event: {
         id: eventId,
         sku,
@@ -543,18 +814,16 @@ export default function App() {
       },
     };
 
-    // 1. Cross-tab instant local BroadcastChannel
     try {
       if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
         const bc = new BroadcastChannel('omnistock_realtime');
         bc.postMessage(syncPayload);
         bc.close();
       }
-      localStorage.setItem('omnistock_live_scan', JSON.stringify({ ...syncPayload, t: Date.now() }));
     } catch {}
 
-    // 2. Server API broadcast (pushes to connected mobile devices via SSE)
-    fetch('/api/inventory/update', {
+    // Server API update (Authenticated)
+    authFetch('/api/inventory/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -565,225 +834,53 @@ export default function App() {
     }).catch(() => {});
   };
 
-  // Dedicated handler for mobile phone camera scans (automatic real-time sync)
-  const handleMobileScanUpdate = (
-    sku: string,
-    addedQty: number,
-    deviceName: string = 'Mobile Phone Camera',
-    customItemName?: string,
-    unitStr?: string,
-    exactNewStock?: number
-  ) => {
-    let affectedItemName = customItemName || sku;
-    let affectedUnit = unitStr || 'units';
-    triggerRecentUpdate(sku);
-
-    setInventory((prev) => {
-      let found = false;
-      const updated = prev.map((item) => {
-        if (item.sku === sku) {
-          found = true;
-          affectedItemName = item.name;
-          affectedUnit = item.unit;
-          const newStock = exactNewStock !== undefined && !isNaN(exactNewStock)
-            ? Math.max(0, exactNewStock)
-            : Math.max(0, item.currentStock + addedQty);
-          let newStatus = item.status;
-          if (newStock >= item.maxStock) newStatus = 'FULL';
-          else if (newStock > item.maxStock * 0.4) newStatus = 'OPTIMAL';
-          else if (newStock > item.maxStock * 0.2) newStatus = 'REORDER';
-          else newStatus = 'LOW';
-          return {
-            ...item,
-            currentStock: newStock,
-            status: newStatus,
-            isScanned: true,
-            scannedAt: Date.now(),
-            unit: unitStr ? unitStr.trim() : item.unit,
-          };
-        }
-        return item;
-      });
-
-      if (!found) {
-        const finalName = customItemName?.trim() || `Scanned Item (${sku})`;
-        affectedItemName = finalName;
-        affectedUnit = unitStr || 'boxes';
-        const finalStock = exactNewStock !== undefined && !isNaN(exactNewStock) ? Math.max(0, exactNewStock) : Math.max(0, addedQty);
-        const newItem: InventoryItem = {
-          id: `item-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-          name: finalName,
-          sku,
-          barcode: sku,
-          category: 'Pantry',
-          currentStock: finalStock,
-          maxStock: Math.max(100, finalStock * 2),
-          unit: affectedUnit,
-          price: 180,
-          expiryDate: '2027-12-31',
-          daysToExpiry: 450,
-          status: finalStock > 20 ? 'OPTIMAL' : 'LOW',
-          imageUrl: 'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&q=80&w=300&h=300',
-          location: 'Zone A-01',
-          isScanned: true,
-          scannedAt: Date.now(),
-        };
-        return [newItem, ...updated];
-      }
-      return updated;
-    });
-
-    // Save to scanned items history list for permanent record
-    try {
-      const prevHist = JSON.parse(localStorage.getItem('omnistock_scanned_items_history') || '[]');
-      const scanRecord = {
-        id: `scan-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        sku,
-        itemName: affectedItemName,
-        unit: affectedUnit,
-        addedQty,
-        newStock: exactNewStock !== undefined ? exactNewStock : undefined,
-        device: deviceName,
-        timestamp: Date.now(),
-      };
-      const updatedHist = [scanRecord, ...prevHist.filter((x: any) => x.id !== scanRecord.id)].slice(0, 100);
-      localStorage.setItem('omnistock_scanned_items_history', JSON.stringify(updatedHist));
-    } catch {}
-
-    addActivityLog({
-      id: generateActivityId('act-mob'),
-      activity: `Stock Update: ${addedQty >= 0 ? '+' : ''}${addedQty} ${affectedUnit}`,
-      reference: `${affectedItemName} (${sku})`,
-      user: deviceName || 'Mobile Camera',
-      time: 'Just now',
-      icon: 'qr_code_scanner',
-      type: 'shipment',
-    });
-
-    const targetItem = inventory.find((i) => i.sku === sku);
-    if (targetItem) {
-      const finalStock = exactNewStock !== undefined && !isNaN(exactNewStock)
-        ? Math.max(0, exactNewStock)
-        : Math.max(0, targetItem.currentStock + addedQty);
-      checkAndNotifyStockThreshold({
-        ...targetItem,
-        currentStock: finalStock,
-      });
-    }
-
-    showToast(`⚡ Live Update: ${addedQty >= 0 ? '+' : ''}${addedQty} ${affectedUnit} of ${affectedItemName} (${sku}) via ${deviceName}!`);
-  };
-
-  // Dedicated handler for brand-new products added in real time (via Mobile Camera or Manual)
-  const handleProductAddedLive = (newProd: InventoryItem, deviceName: string = 'Mobile Camera') => {
-    triggerRecentUpdate(newProd.sku);
-    const itemWithScan: InventoryItem = {
-      ...newProd,
-      isScanned: true,
-      scannedAt: Date.now(),
-    };
-
-    setInventory((prev) => {
-      if (prev.some((i) => i.sku === itemWithScan.sku)) {
-        return prev.map((i) => (i.sku === itemWithScan.sku ? { ...i, ...itemWithScan } : i));
-      }
-      return [itemWithScan, ...prev];
-    });
-
-    try {
-      const prevHist = JSON.parse(localStorage.getItem('omnistock_scanned_items_history') || '[]');
-      const scanRecord = {
-        id: `scan-add-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        sku: itemWithScan.sku,
-        itemName: itemWithScan.name,
-        unit: itemWithScan.unit,
-        addedQty: itemWithScan.currentStock,
-        newStock: itemWithScan.currentStock,
-        device: deviceName,
-        timestamp: Date.now(),
-      };
-      const updatedHist = [scanRecord, ...prevHist.filter((x: any) => x.id !== scanRecord.id)].slice(0, 100);
-      localStorage.setItem('omnistock_scanned_items_history', JSON.stringify(updatedHist));
-    } catch {}
-
-    addActivityLog({
-      id: generateActivityId('act-new'),
-      activity: `New Product Added: ${itemWithScan.name} (+${itemWithScan.currentStock} ${itemWithScan.unit})`,
-      reference: `#SKU-${itemWithScan.sku}`,
-      user: deviceName || 'Mobile Camera',
-      time: 'Just now',
-      icon: 'add_box',
-      type: 'new_sku',
-    });
-
-    showToast(`✨ Real-Time: Added "${itemWithScan.name}" (${itemWithScan.sku}) to warehouse catalog!`);
-  };
-
-  // Real-Time Background Synchronization: Listen for Mobile Camera Scans & Product Additions
+  // Real-Time Cross-Tab Background Synchronization for Inventory Changes
   useEffect(() => {
-    // Initial sync of catalog to server
-    fetch('/api/inventory/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ inventory }),
-    }).catch(() => {});
-
-    // Common event dispatcher with strict ID deduplication
     const processIncomingEvent = (data: any) => {
       if (!data) return;
 
-      // Event type 1: Mobile camera phone automatically linked
-      if (data.type === 'mobile_connected') {
-        const dev = data.device || 'Mobile Phone Camera';
-        setLinkedMobileDevice({
-          sessionId: data.sessionId,
-          device: dev,
-          connectedAt: data.timestamp || Date.now(),
-        });
-        showToast(`🎉 Mobile camera linked automatically! (${dev})`);
-        try {
-          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-          if (AudioCtx) {
-            const ctx = new AudioCtx();
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(523.25, ctx.currentTime);
-            osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.1);
-            osc.frequency.setValueAtTime(783.99, ctx.currentTime + 0.2);
-            gain.gain.setValueAtTime(0.2, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.4);
-          }
-        } catch {}
-        return;
-      }
-
-      // Event type 2: Stock updated (scan / refill)
-      if (data.type === 'scan_event' && data.event) {
+      if (data.type === 'stock_updated' && data.event) {
         const ev = data.event;
         if (ev.id) {
           if (processedEventIdsRef.current.has(ev.id)) return;
           processedEventIdsRef.current.add(ev.id);
         }
-        handleMobileScanUpdate(ev.sku, ev.addedQty, ev.device, ev.itemName, ev.unit, ev.newStock);
+        triggerRecentUpdate(ev.sku);
+        setInventory((prev) =>
+          prev.map((item) => {
+            if (item.sku === ev.sku) {
+              const newStock =
+                ev.newStock !== undefined && !isNaN(ev.newStock)
+                  ? Math.max(0, ev.newStock)
+                  : Math.max(0, item.currentStock + (Number(ev.addedQty) || 0));
+              let newStatus = item.status;
+              if (newStock >= item.maxStock) newStatus = 'FULL';
+              else if (newStock > item.maxStock * 0.4) newStatus = 'OPTIMAL';
+              else if (newStock > item.maxStock * 0.2) newStatus = 'REORDER';
+              else newStatus = 'LOW';
+              return { ...item, currentStock: newStock, status: newStatus };
+            }
+            return item;
+          })
+        );
         return;
       }
 
-      // Event type 3: Brand new product added
       if (data.type === 'product_added' && data.product) {
-        const prod = data.product;
+        const prod: InventoryItem = data.product;
         const eventId = data.event?.id || `new-prod-${prod.sku}`;
         if (processedEventIdsRef.current.has(eventId)) return;
         processedEventIdsRef.current.add(eventId);
-        handleProductAddedLive(prod, data.device || 'Mobile Phone');
+        triggerRecentUpdate(prod.sku);
+        setInventory((prev) => {
+          if (prev.some((i) => i.sku === prod.sku)) {
+            return prev.map((i) => (i.sku === prod.sku ? { ...i, ...prod } : i));
+          }
+          return [prod, ...prev];
+        });
         return;
       }
 
-      // Event type 4: Item deleted in real-time
       if (data.type === 'item_deleted' && (data.sku || data.id)) {
         const targetSku = data.sku;
         const targetId = data.id;
@@ -807,7 +904,6 @@ export default function App() {
         return;
       }
 
-      // Event type 5: Batch items deleted in real-time
       if (data.type === 'items_batch_deleted' && (Array.isArray(data.skus) || Array.isArray(data.ids))) {
         const eventId = data.eventId || (data.event && data.event.id) || `bdel-${(data.skus || []).join('-')}-${data.timestamp || ''}`;
         if (processedEventIdsRef.current.has(eventId)) return;
@@ -830,7 +926,6 @@ export default function App() {
       }
     };
 
-    // 1. Cross-tab instant local BroadcastChannel
     let bc: BroadcastChannel | null = null;
     try {
       if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
@@ -841,18 +936,11 @@ export default function App() {
       }
     } catch {}
 
-    // 2. Storage event fallback for cross-window
     const handleStorageChange = (e: StorageEvent) => {
       try {
-        if (e.key === 'omnistock_live_scan' && e.newValue) {
+        if (e.key === 'omnistock_live_product' && e.newValue) {
           const parsed = JSON.parse(e.newValue);
           processIncomingEvent(parsed);
-        } else if (e.key === 'omnistock_live_product' && e.newValue) {
-          const parsed = JSON.parse(e.newValue);
-          processIncomingEvent(parsed);
-        } else if (e.key === 'omnistock_mobile_connected' && e.newValue) {
-          const parsed = JSON.parse(e.newValue);
-          processIncomingEvent({ type: 'mobile_connected', ...parsed });
         } else if (e.key === 'omnistock_live_deleted' && e.newValue) {
           const parsed = JSON.parse(e.newValue);
           processIncomingEvent({ type: 'item_deleted', ...parsed });
@@ -864,103 +952,173 @@ export default function App() {
     };
     window.addEventListener('storage', handleStorageChange);
 
-    // 3. Server-Sent Events (SSE) Stream
-    let eventSource: EventSource | null = null;
-    try {
-      eventSource = new EventSource('/api/scanner/events');
-      eventSource.onmessage = (e) => {
-        try {
-          const data = JSON.parse(e.data);
-          processIncomingEvent(data);
-        } catch {}
-      };
-      eventSource.onerror = () => {
-        if (eventSource) {
-          eventSource.close();
-          eventSource = null;
-        }
-      };
-    } catch {}
-
-    // 4. Polling Fallback (every 1.2s) for guaranteed event pickup across devices
-    let lastChecked = Date.now() - 30000;
-    const pollInterval = setInterval(async () => {
-      try {
-        // Local server updates
-        const res = await fetch(`/api/scanner/updates?since=${lastChecked}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data && Array.isArray(data.events) && data.events.length > 0) {
-            for (const ev of data.events) {
-              if (ev.timestamp > lastChecked) {
-                lastChecked = Math.max(lastChecked, ev.timestamp);
-              }
-              processIncomingEvent({ type: 'scan_event', event: ev });
-            }
-          }
-        }
-      } catch {}
-    }, 1200);
-
     return () => {
       if (bc) bc.close();
       window.removeEventListener('storage', handleStorageChange);
-      if (eventSource) eventSource.close();
-      clearInterval(pollInterval);
     };
   }, []);
 
-  // Global Wireless Hardware Scanner (captures Bluetooth HID and USB OTG scanner bursts across the dashboard)
+  // PC WebSocket Live Subscription for Mobile Pairing & Real-Time Barcode Scans (Authenticated)
   useEffect(() => {
-    if (isMobileScannerMode || isScannerOpen) return;
+    if (isMobileOperatorMode || !authToken) return;
 
-    const engine = new HardwareScannerEngine({
-      onScan: (rawBarcode) => {
-        const barcode = normalizeBarcode(rawBarcode);
-        if (!isValidBarcode(barcode)) return;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let unmounted = false;
 
-        const found = inventory.find(
-          (i) =>
-            i.sku.toUpperCase() === barcode.toUpperCase() ||
-            (Boolean((i as any).barcode) && (i as any).barcode.toUpperCase() === barcode.toUpperCase())
-        );
-
-        if (found) {
+    const connectWs = () => {
+      if (unmounted) return;
+      try {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+        ws.onopen = () => {
+          ws?.send(
+            JSON.stringify({
+              type: 'subscribe',
+              sessionId: pairSession?.sessionId,
+              role: 'pc',
+              token: authToken,
+            })
+          );
+        };
+        ws.onmessage = (event) => {
           try {
-            const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-            if (AudioCtx) {
-              const ctx = new AudioCtx();
-              const osc = ctx.createOscillator();
-              const gain = ctx.createGain();
-              osc.type = 'sine';
-              osc.frequency.setValueAtTime(880, ctx.currentTime);
-              gain.gain.setValueAtTime(0.2, ctx.currentTime);
-              gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-              osc.connect(gain);
-              gain.connect(ctx.destination);
-              osc.start();
-              osc.stop(ctx.currentTime + 0.25);
+            const msg = JSON.parse(event.data);
+            if (!msg || !msg.type) return;
+
+            if (msg.type === 'ws:unauthorized') {
+              unmounted = true;
+              lockAndReturnToSignIn('Live connection requires sign-in verification.');
+              return;
+            }
+
+            if (msg.type === 'session:qr_scanned') {
+              setPairSession((prev) =>
+                prev && (!msg.sessionId || prev.sessionId === msg.sessionId)
+                  ? { ...prev, status: prev.status === 'paired' ? 'paired' : 'qr_scanned' }
+                  : prev
+              );
+              showToast('QR scanned on mobile — awaiting 6-digit PC serial confirmation');
+              return;
+            }
+
+            if (msg.type === 'session:paired') {
+              setPairSession((prev) =>
+                prev && (!msg.sessionId || prev.sessionId === msg.sessionId)
+                  ? {
+                      ...prev,
+                      status: 'paired',
+                      deviceName: msg.deviceName || 'Mobile Barcode Scanner',
+                    }
+                  : prev
+              );
+              showToast(`${msg.deviceName || 'Mobile Phone'} connected as live barcode scanner!`);
+              return;
+            }
+
+            if (msg.type === 'session:unpaired' || msg.type === 'session:reset') {
+              setPairSession((prev) =>
+                prev && (!msg.sessionId || prev.sessionId === msg.sessionId)
+                  ? { ...prev, status: 'waiting_qr', deviceName: undefined }
+                  : prev
+              );
+              return;
+            }
+
+            if (msg.type === 'inventory:scanned' && msg.item) {
+              const evId = msg.eventId || msg.scan?.id;
+              if (evId) {
+                if (processedEventIdsRef.current.has(evId)) return;
+                processedEventIdsRef.current.add(evId);
+              }
+              const updatedItem: InventoryItem = msg.item;
+              triggerRecentUpdate(updatedItem.sku);
+              skipNextServerSyncRef.current = true;
+
+              setInventory((prev) => {
+                const exists = prev.some((it) => it.sku === updatedItem.sku);
+                if (!exists) return [updatedItem, ...prev];
+                return prev.map((it) =>
+                  it.sku === updatedItem.sku ? { ...it, ...updatedItem } : it
+                );
+              });
+
+              checkAndNotifyStockThreshold(updatedItem);
+
+              if (msg.scan) {
+                setRecentMobileScans((prev) => [msg.scan, ...prev].slice(0, 30));
+                const deltaText =
+                  msg.scan.delta >= 0 ? `+${msg.scan.delta}` : `${msg.scan.delta}`;
+                addActivityLog({
+                  id: generateActivityId('act-mscan'),
+                  activity: `Mobile Scan (${deltaText} ${updatedItem.unit}) · ${updatedItem.name}`,
+                  reference: `#${updatedItem.sku}`,
+                  user: msg.scan.deviceName || 'Mobile Scanner',
+                  time: 'Just now',
+                  icon: 'barcode_scanner',
+                  type: msg.scan.delta >= 0 ? 'shipment' : 'picklist',
+                });
+                showToast(
+                  `Mobile Scan: ${updatedItem.name} (${deltaText} -> ${updatedItem.currentStock} ${updatedItem.unit})`
+                );
+              }
+
+              setPairSession((prev) =>
+                prev && (!msg.sessionId || prev.sessionId === msg.sessionId)
+                  ? {
+                      ...prev,
+                      scansCount: msg.scansCount ?? prev.scansCount + 1,
+                      lastScan: msg.scan || prev.lastScan,
+                    }
+                  : prev
+              );
+              return;
+            }
+
+            if (msg.type === 'inventory:product_added' && msg.product) {
+              const evId = msg.eventId || `ws-prod-${msg.product.sku}`;
+              if (processedEventIdsRef.current.has(evId)) return;
+              processedEventIdsRef.current.add(evId);
+
+              const prod: InventoryItem = msg.product;
+              triggerRecentUpdate(prod.sku);
+              skipNextServerSyncRef.current = true;
+              setInventory((prev) => {
+                if (prev.some((it) => it.sku === prod.sku)) {
+                  return prev.map((it) => (it.sku === prod.sku ? { ...it, ...prod } : it));
+                }
+                return [prod, ...prev];
+              });
+
+              addActivityLog({
+                id: generateActivityId('act-mprod'),
+                activity: `Mobile Registered SKU (${prod.sku})`,
+                reference: `#${prod.sku}`,
+                user: msg.deviceName || 'Mobile Scanner',
+                time: 'Just now',
+                icon: 'add_box',
+                type: 'new_sku',
+              });
+              showToast(`New item scanned & added from mobile: ${prod.name}`);
             }
           } catch {}
-
-          setScannerTargetItem(found);
-          setIsScannerOpen(true);
-          showToast(`🎯 Wireless Barcode Matched: ${found.name} (${found.sku})`);
-        } else {
-          showToast(`🔍 Barcode "${barcode}" scanned: Item not found in catalog`);
-        }
-      },
-      minChars: 2,
-      maxCharIntervalMs: 65,
-      duplicateCooldownMs: 1200,
-      enabled: true,
-    });
-
-    engine.start();
-    return () => {
-      engine.stop();
+        };
+        ws.onclose = () => {
+          if (!unmounted) {
+            reconnectTimer = window.setTimeout(connectWs, 2500);
+          }
+        };
+      } catch {}
     };
-  }, [isMobileScannerMode, isScannerOpen, inventory]);
+
+    connectWs();
+
+    return () => {
+      unmounted = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (ws) ws.close();
+    };
+  }, [isMobileOperatorMode, pairSession?.sessionId, authToken, lockAndReturnToSignIn]);
 
   const handleBatchRefill = (items: Array<{ sku: string; quantity: number }>) => {
     if (!items || items.length === 0) return;
@@ -1003,7 +1161,7 @@ export default function App() {
     showToast(`Batch restocked ${items.length} items successfully`);
 
     // Sync to server and broadcast to mobile devices
-    fetch('/api/inventory/batch-update', {
+    authFetch('/api/inventory/batch-update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1034,7 +1192,7 @@ export default function App() {
     showToast(`Registered SKU: ${newItem.name}`);
 
     // Sync to server and broadcast
-    fetch('/api/products/add', {
+    authFetch('/api/products/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1072,7 +1230,7 @@ export default function App() {
     showToast(`Updated stock details for ${updated.name}`);
 
     // Sync to server
-    fetch('/api/inventory/update', {
+    authFetch('/api/inventory/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1111,7 +1269,7 @@ export default function App() {
 
     // 3. Sync deletion to backend with eventId
     try {
-      await fetch('/api/inventory/delete', {
+      await authFetch('/api/inventory/delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1170,7 +1328,7 @@ export default function App() {
 
     // 3. Sync to backend with eventId
     try {
-      await fetch('/api/inventory/batch-delete', {
+      await authFetch('/api/inventory/batch-delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1360,41 +1518,42 @@ export default function App() {
   };
 
   const unreadAlertsCount = alerts.filter((a) => !a.read).length;
+  const pairedMobileDevice =
+    pairSession?.status === 'paired' ? pairSession.deviceName || 'Mobile Barcode Scanner' : null;
 
-  if (isMobileScannerMode) {
+  if (isMobileOperatorMode) {
     return (
-      <MobileScannerView
+      <MobileOperatorView
+        initialSessionId={mobileOperatorSessionId}
         inventory={inventory}
-        onBackToApp={() => {
-          setIsMobileScannerMode(false);
-          setActiveScannerSku(null);
+        onBackToPC={() => {
+          setIsMobileOperatorMode(false);
           try {
             const url = new URL(window.location.href);
-            url.searchParams.delete('scanner');
-            url.searchParams.delete('action');
-            url.searchParams.delete('sku');
-            url.searchParams.delete('code');
-            url.searchParams.delete('barcode');
+            url.searchParams.delete('mobile_pair');
+            url.searchParams.delete('sid');
             url.searchParams.delete('session');
-            url.searchParams.delete('sessionId');
-            url.searchParams.delete('qty');
-            url.searchParams.delete('quantity');
-            url.searchParams.delete('mode');
-            window.history.replaceState({}, '', url.pathname + (url.search ? url.search : ''));
+            const cleanPath = /^\/(?:scan|mobile)/i.test(url.pathname) ? '/' : url.pathname;
+            window.history.replaceState({}, '', cleanPath + url.search);
           } catch {}
         }}
-        onItemUpdated={(sku, qty) => {
-          handleMobileScanUpdate(sku, qty, 'Mobile Camera Scanner');
+        onInventoryUpdatedFromMobile={(updatedItem) => {
+          triggerRecentUpdate(updatedItem.sku);
+          setInventory((prev) => {
+            if (!prev.some((it) => it.sku === updatedItem.sku)) return [updatedItem, ...prev];
+            return prev.map((it) => (it.sku === updatedItem.sku ? { ...it, ...updatedItem } : it));
+          });
+          checkAndNotifyStockThreshold(updatedItem);
         }}
-        onProductAdded={(newProd) => {
-          handleProductAddedLive(newProd, 'Mobile Camera Scanner');
+        onProductAddedFromMobile={(prod) => {
+          triggerRecentUpdate(prod.sku);
+          setInventory((prev) => {
+            if (prev.some((it) => it.sku === prod.sku)) {
+              return prev.map((it) => (it.sku === prod.sku ? { ...it, ...prod } : it));
+            }
+            return [prod, ...prev];
+          });
         }}
-        currentLang={language}
-        initialSku={activeScannerSku}
-        initialAction={activeScannerAction}
-        initialSessionId={activeScannerSession}
-        initialQty={activeScannerQty}
-        initialMode={activeScannerMode}
       />
     );
   }
@@ -1419,7 +1578,7 @@ export default function App() {
 
       {/* RENDER ACTIVE SCREEN */}
       <AnimatePresence mode="wait" initial={false}>
-        {currentScreen === 'signin' ? (
+        {currentScreen === 'signin' || !authToken ? (
           <motion.div
             key="screen-signin"
             initial={{ opacity: 0, scale: 0.98 }}
@@ -1429,11 +1588,18 @@ export default function App() {
             className="w-full flex-1 flex flex-col"
           >
             <SignInScreen
-              onSignIn={handleSignIn}
-              accounts={accounts}
-              onDeleteAccount={handleRequestDeleteAccount}
+              bootstrapStatus={bootstrapStatus}
+              onBootstrapComplete={refreshBootstrapStatus}
+              onAuthSuccess={handleAuthSuccess}
+              rememberedProfiles={accounts}
+              onRemoveRemembered={(id) =>
+                setAccounts((prev) => prev.filter((acc) => acc.id !== id))
+              }
+              preselectedIdentifier={preselectedIdentifier}
+              lockMessage={lockMessage}
               currentLang={language}
               onLanguageChange={setLanguage}
+              onOpenMobileScanner={() => setIsMobileOperatorMode(true)}
             />
           </motion.div>
         ) : (
@@ -1461,17 +1627,15 @@ export default function App() {
               unreadAlertsCount={unreadAlertsCount}
               currentLang={language}
               onLanguageChange={setLanguage}
-              onOpenSettings={() => setIsSettingsOpen(true)}
-              onOpenAlerts={() => setIsAlertsOpen(true)}
-              onOpenScanner={(item) => {
-                const validItem =
-                  item && typeof item === 'object' && 'sku' in item && typeof (item as any).sku === 'string'
-                    ? (item as InventoryItem)
-                    : null;
-                setScannerTargetItem(validItem);
-                setIsScannerOpen(true);
+              onOpenSettings={() => {
+                setSettingsInitialTab('language');
+                setIsSettingsOpen(true);
               }}
-              onOpenMobileScanner={() => setIsMobileScannerMode(true)}
+              onOpenSecuritySettings={() => {
+                setSettingsInitialTab('security');
+                setIsSettingsOpen(true);
+              }}
+              onOpenAlerts={() => setIsAlertsOpen(true)}
               onOpenAIAssistant={() => setIsAIAssistantOpen(true)}
               onOpenGuide={() => setIsGuideOpen(true)}
               onSignOut={handleSignOut}
@@ -1480,7 +1644,8 @@ export default function App() {
               onOpenDeleteAccount={() => handleRequestDeleteAccount(user)}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
-              linkedMobileDevice={linkedMobileDevice}
+              onOpenMobilePair={() => setIsMobilePairOpen(true)}
+              pairedMobileDevice={pairedMobileDevice}
             />
 
             {/* Main Content Area */}
@@ -1506,22 +1671,14 @@ export default function App() {
                       inventory={inventory}
                       activities={activities}
                       currentLang={language}
-                      onOpenScanner={(item) => {
-                        const validItem =
-                          item && typeof item === 'object' && 'sku' in item && typeof (item as any).sku === 'string'
-                            ? (item as InventoryItem)
-                            : null;
-                        setScannerTargetItem(validItem);
-                        setIsScannerOpen(true);
-                      }}
-                      onOpenMobileScanner={() => setIsMobileScannerMode(true)}
                       onOpenAlerts={() => setIsAlertsOpen(true)}
                       onQuickReorder={handleQuickReorder}
                       onOpenAddStock={() => setIsAddStockOpen(true)}
                       onOpenGuide={() => setIsGuideOpen(true)}
                       onLoadSampleCatalog={handleLoadSampleCatalog}
                       recentlyUpdatedSku={recentlyUpdatedSku}
-                      linkedMobileDevice={linkedMobileDevice}
+                      onOpenMobilePair={() => setIsMobilePairOpen(true)}
+                      pairedMobileDevice={pairedMobileDevice}
                     />
                   </motion.div>
                 )}
@@ -1540,14 +1697,6 @@ export default function App() {
                       onSearchChange={setSearchQuery}
                       currentLang={language}
                       recentlyUpdatedSku={recentlyUpdatedSku}
-                      onOpenScanner={(item) => {
-                        const validItem =
-                          item && typeof item === 'object' && 'sku' in item && typeof (item as any).sku === 'string'
-                            ? (item as InventoryItem)
-                            : null;
-                        setScannerTargetItem(validItem);
-                        setIsScannerOpen(true);
-                      }}
                       onEditItem={(item) => setEditingItem(item)}
                       onAddToDraft={(item) => handleQuickReorder(item)}
                       onOpenAddStock={() => setIsAddStockOpen(true)}
@@ -1609,35 +1758,60 @@ export default function App() {
               </AnimatePresence>
             </main>
 
-            {/* FLOATING ACTION DOCK (QR CODE SCANNER + AI COPILOT) */}
-            <div className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-40 flex items-center gap-2.5 sm:gap-3 pointer-events-auto">
-              {/* QR Code / Barcode Quick Scanner Floating Button */}
-              <motion.button
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-                onClick={() => {
-                  setScannerTargetItem(null);
-                  setIsScannerOpen(true);
-                }}
-                aria-label="Scan QR Code or Barcode"
-                title="Open QR Code & Barcode Scanner"
-                className="group flex items-center gap-2 px-3.5 py-2.5 sm:px-4 sm:py-3 bg-white hover:bg-slate-50 text-slate-900 rounded-full shadow-lg hover:shadow-xl transition-all cursor-pointer border border-slate-300 backdrop-blur-md"
-              >
-                <div className="w-6 h-6 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-800 group-hover:scale-110 transition-transform">
-                  <span className="material-symbols-outlined text-[17px]">
-                    qr_code_scanner
+            {/* FLOATING LIVE MOBILE MONITOR STRIP (When docked for simultaneous PC + mobile workflow) */}
+            {isPairMonitorDocked && pairSession && !isMobilePairOpen && (
+              <div className="fixed bottom-20 md:bottom-6 left-4 sm:left-6 z-40 max-w-sm bg-white/95 backdrop-blur-md border border-slate-300 rounded-2xl shadow-xl px-4 py-3 flex items-center gap-3">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    pairSession.status === 'paired'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : pairSession.status === 'qr_scanned'
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-slate-100 text-slate-800'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[18px]">
+                    {pairSession.status === 'paired' ? 'barcode_scanner' : 'qr_code_2'}
                   </span>
                 </div>
-                <div className="hidden sm:flex flex-col items-start leading-none pr-1">
-                  <span className="text-[9px] font-mono uppercase tracking-wider text-slate-500 font-semibold">
-                    Quick Scanner
-                  </span>
-                  <span className="text-xs font-bold font-mono text-slate-900">
-                    Scan QR
-                  </span>
-                </div>
-              </motion.button>
 
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-slate-900 truncate">
+                    {pairSession.status === 'paired'
+                      ? `${pairSession.deviceName || 'Mobile Scanner'} · ${pairSession.scansCount} scans`
+                      : pairSession.status === 'qr_scanned'
+                      ? `QR Scanned · Code ${pairSession.pairingCode}`
+                      : `Waiting QR · Code ${pairSession.pairingCode}`}
+                  </p>
+                  <p className="text-[11px] font-mono text-slate-600 truncate tabular-nums">
+                    {pairSession.lastScan
+                      ? `${pairSession.lastScan.itemName} (${pairSession.lastScan.delta >= 0 ? `+${pairSession.lastScan.delta}` : pairSession.lastScan.delta} -> ${pairSession.lastScan.newStock})`
+                      : `Session ${pairSession.sessionId}`}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsMobilePairOpen(true)}
+                    className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsPairMonitorDocked(false)}
+                    aria-label="Hide live monitor bar"
+                    className="w-8 h-8 rounded-lg text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">close</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* FLOATING ACTION DOCK (AI COPILOT) */}
+            <div className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-40 flex items-center gap-2.5 sm:gap-3 pointer-events-auto">
               {/* AI Copilot Floating Button */}
               <motion.button
                 whileHover={{ scale: 1.05 }}
@@ -1688,7 +1862,6 @@ export default function App() {
         isOpen={isGuideOpen}
         onClose={() => setIsGuideOpen(false)}
         onOpenAddStock={() => setIsAddStockOpen(true)}
-        onOpenScanner={() => setIsScannerOpen(true)}
         onOpenAIAssistant={() => setIsAIAssistantOpen(true)}
         currentLang={language}
       />
@@ -1703,35 +1876,9 @@ export default function App() {
           setCurrentScreen('inventory');
           setSearchQuery(sku);
         }}
+        authToken={authToken}
+        onUnauthorized={() => lockAndReturnToSignIn('Session expired. Please verify your 2-Step Security Code again.')}
         currentLang={language}
-      />
-
-      <ScannerModal
-        isOpen={isScannerOpen}
-        onClose={() => {
-          setIsScannerOpen(false);
-          setScannerTargetItem(null);
-        }}
-        targetItem={scannerTargetItem}
-        onRefillQuantity={(sku, qty) => {
-          handleMobileScanUpdate(sku, qty, 'Mobile QR Scanner');
-        }}
-        onScanReceived={(sku, qty, dev, name, unit, exactStock) => {
-          handleMobileScanUpdate(sku, qty, dev, name, unit, exactStock);
-        }}
-        onProductAdded={(prod, dev) => {
-          handleProductAddedLive(prod, dev);
-        }}
-        inventoryList={inventory}
-        currentLang={language}
-        onOpenMobileView={() => setIsMobileScannerMode(true)}
-        onMobileDeviceLinked={(info) => {
-          setLinkedMobileDevice({
-            sessionId: info.sessionId,
-            device: info.device,
-            connectedAt: Date.now(),
-          });
-        }}
       />
 
       <AlertsModal
@@ -1773,6 +1920,7 @@ export default function App() {
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
+        initialTab={settingsInitialTab}
         currentLang={language}
         onLanguageChange={(lang) => {
           setLanguage(lang);
@@ -1797,6 +1945,15 @@ export default function App() {
           handleSignOut();
         }}
         onShowToast={showToast}
+        authFetch={authFetch}
+        idleTimeoutMinutes={idleTimeoutMinutes}
+        onIdleTimeoutChange={setIdleTimeoutMinutes}
+        onUserUpdated={(updatedUser) => {
+          setUser(updatedUser);
+          setAccounts((prev) => prev.map((a) => (a.id === updatedUser.id ? updatedUser : a)));
+        }}
+        panicLockdown={Boolean(bootstrapStatus.panicLockdown)}
+        onLockdownChanged={refreshBootstrapStatus}
       />
 
       <AccountSwitcherModal
@@ -1807,6 +1964,7 @@ export default function App() {
         onSwitchAccount={handleSwitchAccount}
         onAddAccount={handleAddAccount}
         onRequestDeleteAccount={handleRequestDeleteAccount}
+        authFetch={authFetch}
         currentLang={language}
       />
 
@@ -1817,6 +1975,22 @@ export default function App() {
         onConfirmDelete={handleConfirmDeleteAccount}
         allAccountsCount={accounts.length}
         currentLang={language}
+      />
+
+      <MobilePairModal
+        isOpen={isMobilePairOpen}
+        onClose={() => setIsMobilePairOpen(false)}
+        onMinimizeToBar={() => setIsPairMonitorDocked(true)}
+        session={pairSession}
+        recentMobileScans={recentMobileScans}
+        onCreateOrRefreshSession={createOrRefreshPairSession}
+        onRefreshReachability={refreshPairReachability}
+        onRegenerateCode={regeneratePairCode}
+        onDisconnectMobile={disconnectPairedMobile}
+        onOpenMobileOperatorLocal={(sid) => {
+          setMobileOperatorSessionId(sid);
+          setIsMobileOperatorMode(true);
+        }}
       />
 
       {/* Automated Desktop Reorder Alert Banner */}

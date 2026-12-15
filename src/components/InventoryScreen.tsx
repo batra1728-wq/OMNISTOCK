@@ -16,7 +16,6 @@ interface InventoryScreenProps {
   onSearchChange: (q: string) => void;
   currentLang?: LanguageCode;
   recentlyUpdatedSku?: string | null;
-  onOpenScanner: (item?: InventoryItem) => void;
   onEditItem: (item: InventoryItem) => void;
   onAddToDraft: (item: InventoryItem) => void;
   onOpenAddStock: () => void;
@@ -47,7 +46,6 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   onSearchChange,
   currentLang = 'en',
   recentlyUpdatedSku,
-  onOpenScanner,
   onEditItem,
   onAddToDraft,
   onOpenAddStock,
@@ -376,15 +374,6 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
           )}
 
           <button
-            onClick={() => onOpenScanner()}
-            className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-mono font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95"
-            title="Scan Product Barcode"
-          >
-            <span className="material-symbols-outlined text-[18px]">qr_code_scanner</span>
-            <span>Scan Barcode</span>
-          </button>
-
-          <button
             onClick={onOpenAddStock}
             className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-mono text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
           >
@@ -695,11 +684,11 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
               </div>
               <h2 className="text-xl font-bold text-slate-900">Fresh Warehouse Workspace Initialized</h2>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Your authorized operator account is set up. You can now easily configure items, barcode tags, and storage zones tailored to your commercial workflow.
+                Your authorized operator account is set up. You can now easily configure items, reorder thresholds, and storage zones tailored to your commercial workflow.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl mx-auto text-left">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl mx-auto text-left">
               <button
                 onClick={onOpenAddStock}
                 className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-emerald-500 hover:shadow-md transition-all flex flex-col justify-between group cursor-pointer"
@@ -715,25 +704,6 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                 </div>
                 <span className="text-[11px] font-mono text-emerald-700 font-bold mt-3 flex items-center gap-1">
                   <span>Add First Item</span>
-                  <span className="material-symbols-outlined text-sm">arrow_forward</span>
-                </span>
-              </button>
-
-              <button
-                onClick={() => onOpenScanner()}
-                className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-emerald-500 hover:shadow-md transition-all flex flex-col justify-between group cursor-pointer"
-              >
-                <div>
-                  <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center mb-2.5 group-hover:scale-105 transition-transform">
-                    <span className="material-symbols-outlined text-xl">qr_code_scanner</span>
-                  </div>
-                  <h3 className="text-sm font-bold text-slate-900">Scan Barcode</h3>
-                  <p className="text-xs text-slate-500 mt-1 leading-snug">
-                    Use your device camera or hardware barcode gun to scan product packaging.
-                  </p>
-                </div>
-                <span className="text-[11px] font-mono text-teal-700 font-bold mt-3 flex items-center gap-1">
-                  <span>Open Scanner</span>
                   <span className="material-symbols-outlined text-sm">arrow_forward</span>
                 </span>
               </button>
@@ -990,14 +960,6 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                             className="p-1.5 hover:bg-emerald-50 rounded-lg text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer"
                           >
                             <span className="material-symbols-outlined text-[18px]">shopping_cart_checkout</span>
-                          </button>
-
-                          <button
-                            onClick={() => onOpenScanner(item)}
-                            title="Scan Barcode"
-                            className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
-                          >
-                            <span className="material-symbols-outlined text-[18px]">qr_code_scanner</span>
                           </button>
 
                           {onDeleteItem && (
@@ -1315,7 +1277,6 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
         currentLang={currentLang}
         onClose={() => setInspectedItem(null)}
         onEditItem={onEditItem}
-        onOpenScanner={onOpenScanner}
         onAddToDraft={onAddToDraft}
         onRefillQuantity={onRefillQuantity}
         onDeleteItem={(item) => setDeleteModalItem(item)}

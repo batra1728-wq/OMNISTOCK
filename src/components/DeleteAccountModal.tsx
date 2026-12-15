@@ -8,7 +8,7 @@ interface DeleteAccountModalProps {
   onClose: () => void;
   user?: UserProfile | null;
   targetUser?: UserProfile | null;
-  onConfirmDelete: (reason?: string) => void;
+  onConfirmDelete: (reason?: string) => Promise<void> | void;
   allAccountsCount?: number;
   currentLang?: LanguageCode;
 }
@@ -27,6 +27,7 @@ export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
   const [understood, setUnderstood] = useState(false);
   const [deletionReason, setDeletionReason] = useState('switching_system');
   const [isDeleting, setIsDeleting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Reset form when modal opens
   useEffect(() => {
@@ -34,6 +35,7 @@ export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
       setConfirmationInput('');
       setUnderstood(false);
       setIsDeleting(false);
+      setErrorMessage(null);
     }
   }, [isOpen]);
 
@@ -51,13 +53,17 @@ export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
   const isConfirmed =
     confirmationInput.trim().toUpperCase() === 'DELETE' && understood;
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!isConfirmed || isDeleting) return;
     setIsDeleting(true);
+    setErrorMessage(null);
 
-    setTimeout(() => {
-      onConfirmDelete(deletionReason);
-    }, 600);
+    try {
+      await onConfirmDelete(deletionReason);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Unable to delete account.');
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -189,6 +195,14 @@ export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
                   I understand that this action is <strong>irreversible</strong> and that all my warehouse data and credentials will be purged immediately.
                 </span>
               </label>
+
+              {/* Inline Error */}
+              {errorMessage && (
+                <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs font-mono text-rose-800 flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[16px]">error</span>
+                  <span>{errorMessage}</span>
+                </div>
+              )}
 
               {/* Confirmation Phrase Input */}
               <div className="flex flex-col gap-1.5 pt-1">

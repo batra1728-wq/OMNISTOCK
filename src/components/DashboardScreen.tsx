@@ -12,19 +12,14 @@ interface DashboardScreenProps {
   inventory: InventoryItem[];
   activities: ActivityLog[];
   currentLang?: LanguageCode;
-  onOpenScanner: (initialItem?: InventoryItem) => void;
-  onOpenMobileScanner?: () => void;
   onOpenAlerts: () => void;
   onQuickReorder: (item: InventoryItem) => void;
   onOpenAddStock: () => void;
   onOpenGuide?: () => void;
   onLoadSampleCatalog?: () => void;
   recentlyUpdatedSku?: string | null;
-  linkedMobileDevice?: {
-    sessionId: string;
-    device: string;
-    connectedAt: number;
-  } | null;
+  onOpenMobilePair?: () => void;
+  pairedMobileDevice?: string | null;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
@@ -32,15 +27,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   inventory,
   activities,
   currentLang = 'en',
-  onOpenScanner,
-  onOpenMobileScanner,
   onOpenAlerts,
   onQuickReorder,
   onOpenAddStock,
   onOpenGuide,
   onLoadSampleCatalog,
   recentlyUpdatedSku,
-  linkedMobileDevice,
+  onOpenMobilePair,
+  pairedMobileDevice,
 }) => {
   const [highlightedRow, setHighlightedRow] = useState<string | null>(null);
   const [activeZone, setActiveZone] = useState<string | null>(null);
@@ -82,41 +76,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   return (
     <div className="max-w-[1440px] mx-auto p-4 md:p-6 lg:p-8 space-y-6 md:space-y-8 animate-in fade-in duration-200">
-      {/* Real-Time Live Sync Status Banner */}
-      {linkedMobileDevice && (
-        <div className="bg-gradient-to-r from-emerald-950 via-slate-900 to-slate-950 text-white p-4 rounded-2xl border border-emerald-500/40 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-3 animate-in slide-in-from-top-2 duration-300">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
-              <span className="material-symbols-outlined text-[24px] animate-pulse">smartphone</span>
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
-                </span>
-                <span className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-wide">
-                  Live Camera Feed Active
-                </span>
-              </div>
-              <p className="text-sm font-bold text-white mt-0.5">
-                {linkedMobileDevice.device} is connected &amp; streaming real-time scans
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-mono text-slate-300 bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700">
-              Session: {linkedMobileDevice.sessionId}
-            </span>
-            <button
-              onClick={() => onOpenScanner()}
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-mono font-bold transition-all cursor-pointer shadow-xs active:scale-95"
-            >
-              Scanner Info
-            </button>
-          </div>
-        </div>
-      )}
       {/* Fresh Workspace Welcome Banner (Displayed if inventory is empty) */}
       {inventory.length === 0 && (
         <div className="bento-card p-6 border-2 border-dashed border-emerald-300 bg-gradient-to-r from-emerald-50/70 via-teal-50/50 to-slate-50 rounded-3xl shadow-xs">
@@ -132,7 +91,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 Welcome to your OmniStock Warehouse Manager
               </h2>
               <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
-                Your account is ready with zero clutter. You can register custom SKUs, scan existing product barcodes, or consult the interactive user manual.
+                Your account is ready with zero clutter. You can register custom SKUs, configure reorder points, or consult the interactive user manual.
               </p>
             </div>
 
@@ -146,13 +105,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   <span>User Guide</span>
                 </button>
               )}
-              <button
-                onClick={() => onOpenScanner()}
-                className="px-3.5 py-2 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-mono font-bold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer active:scale-95"
-              >
-                <span className="material-symbols-outlined text-[18px]">qr_code_scanner</span>
-                <span>Wireless QR Scanner</span>
-              </button>
               <button
                 onClick={onOpenAddStock}
                 className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-mono font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
@@ -188,7 +140,23 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </h2>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {onOpenMobilePair && (
+              <button
+                onClick={onOpenMobilePair}
+                className={`text-xs font-mono font-semibold px-3 py-1.5 rounded-xl transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs whitespace-nowrap ${
+                  pairedMobileDevice
+                    ? 'bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                    : 'bg-slate-900 border border-slate-900 text-white hover:bg-slate-800'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[16px]">
+                  {pairedMobileDevice ? 'barcode_scanner' : 'qr_code_scanner'}
+                </span>
+                <span>{pairedMobileDevice ? `Live: ${pairedMobileDevice}` : 'Pair Mobile Scanner'}</span>
+              </button>
+            )}
+
             {onOpenGuide && (
               <button
                 onClick={onOpenGuide}
@@ -205,32 +173,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             >
               {lowStockCount > 0 ? `${lowStockCount} ACTIONS REQUIRED` : 'ALL STOCK OPTIMAL'}
             </button>
-
-            <button
-              onClick={() => onOpenScanner()}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-700 text-white rounded-xl font-mono text-xs font-semibold hover:bg-emerald-800 transition-colors cursor-pointer shadow-xs active:scale-95"
-            >
-              <span className="material-symbols-outlined text-[18px]">qr_code_scanner</span>
-              <span>Wireless QR Scanner</span>
-            </button>
-
-            {onOpenMobileScanner && (
-              <button
-                onClick={() => onOpenMobileScanner()}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-xl font-mono text-xs font-bold transition-colors cursor-pointer shadow-2xs active:scale-95"
-                title="Launch Fullscreen Mobile Scanner Mode"
-              >
-                <span className="material-symbols-outlined text-[18px] text-emerald-700">smartphone</span>
-                <span className="hidden sm:inline">Mobile Scanner</span>
-              </button>
-            )}
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {spotlightItems.length === 0 ? (
             <div className="col-span-3 bento-card p-8 text-center text-slate-400 font-mono text-xs">
-              No inventory registered yet. Register an SKU or scan a barcode to see critical stock metrics.
+              No inventory registered yet. Register an SKU to see critical stock metrics.
             </div>
           ) : (
             spotlightItems.map((item) => {
@@ -306,13 +255,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       className="flex-1 py-2 bg-slate-900 text-white rounded-xl font-mono text-xs font-bold hover:bg-slate-800 active:scale-[0.99] transition-all cursor-pointer shadow-xs"
                     >
                       REFILL / REORDER
-                    </button>
-                    <button
-                      onClick={() => onOpenScanner(item)}
-                      title="Scan barcode with camera"
-                      className="p-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl transition-all cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[18px]">qr_code_scanner</span>
                     </button>
                   </div>
                 </div>

@@ -20,6 +20,7 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
+  const [barcode, setBarcode] = useState('');
   const [category, setCategory] = useState<InventoryItem['category']>('Pantry');
   const [currentStock, setCurrentStock] = useState(50);
   const [maxStock, setMaxStock] = useState(100);
@@ -47,6 +48,7 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
     onAddItem({
       name,
       sku: sku.toUpperCase(),
+      barcode: barcode.trim() || undefined,
       category,
       currentStock,
       maxStock,
@@ -131,6 +133,19 @@ export const AddStockModal: React.FC<AddStockModalProps> = ({
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-600 outline-none shadow-2xs"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-mono font-medium text-slate-600 mb-1">
+              Product Barcode (EAN-13 / UPC / Code-128, optional)
+            </label>
+            <input
+              type="text"
+              placeholder="e.g. 8901058851014"
+              value={barcode}
+              onChange={(e) => setBarcode(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-sm font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-600 outline-none shadow-2xs"
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-3">

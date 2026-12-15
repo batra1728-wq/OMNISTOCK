@@ -34,7 +34,16 @@ export interface LanguageInfo {
   region: string;
 }
 
-export type UserRole = 'head_chef' | 'kitchen_manager' | 'line_cook' | 'floor_staff' | 'procurement';
+export type UserRole = 'admin' | 'head_chef' | 'kitchen_manager' | 'line_cook' | 'floor_staff' | 'procurement';
+
+export interface TrustedDeviceRecord {
+  deviceId: string;
+  label: string;
+  ip: string;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  trusted: boolean;
+}
 
 export interface UserProfile {
   id: string;
@@ -42,7 +51,45 @@ export interface UserProfile {
   email: string;
   staffId: string;
   role: string;
+  roleKey?: string;
+  isAdmin?: boolean;
+  hasSecurityPin?: boolean;
+  pinImmutable?: boolean;
+  securityPinSetAt?: number;
+  twoFactorEnabled?: boolean;
+  strictDualFactor?: boolean;
+  remainingRecoveryCodes?: number;
+  trustedDevicesCount?: number;
+  trustedDevices?: TrustedDeviceRecord[];
+  lastLoginAt?: number;
   avatar: string;
+}
+
+export interface BootstrapStatus {
+  needsAdminSetup: boolean;
+  hasEnvAdminPasscode: boolean;
+  panicLockdown?: boolean;
+  lockdownReason?: string;
+}
+
+export interface ActiveSessionInfo {
+  sessionId: string;
+  deviceLabel: string;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  isCurrent: boolean;
+}
+
+export interface SecurityAuditEntry {
+  id: string;
+  event: string;
+  actorEmail: string;
+  actorName: string;
+  ip: string;
+  status: 'success' | 'warning' | 'blocked';
+  detail: string;
+  timestamp: number;
 }
 
 export type StockStatus = 'OPTIMAL' | 'LOW' | 'REORDER' | 'FULL' | 'CRITICAL';
@@ -67,8 +114,6 @@ export interface InventoryItem {
   turnoverRate?: string;
   leadTimeDays?: number;
   packagingType?: string;
-  isScanned?: boolean;
-  scannedAt?: number;
 }
 
 export interface ActivityLog {
